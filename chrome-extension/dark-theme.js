@@ -387,6 +387,15 @@
     // получить свой фон — тогда фильтр ставим на нее саму, а метки внутри снимаем.
     const refilter = () => {
       if (!mapCanvas) return;
+      // И наоборот: обертка получила фильтр, пока была пустой, а потом Google положил в нее панель
+      // («Слои» → «Еще»). Панель стоит absolute и отсчитывает место от ближайшего элемента с фильтром —
+      // от обертки нулевой высоты, и уезжает за край окна. Такие обертки фильтруем по детям.
+      for (const e of document.querySelectorAll('.gm-flt')) {
+        if (e.childElementCount === 0 || e.offsetWidth * e.offsetHeight > 0 || !(e instanceof HTMLElement) || !wrapper(e)) continue;
+        if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+        e.classList.remove('gm-flt');
+        target(e);
+      }
       for (const w of document.querySelectorAll('.gm-wrap')) {
         if (wrapper(w) || w.querySelector('.gm-chain, .gm-fixed')) continue;
         w.querySelectorAll('.gm-flt, .gm-wrap').forEach(e => e.classList.remove('gm-flt', 'gm-wrap'));
