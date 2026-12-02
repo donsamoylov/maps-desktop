@@ -191,6 +191,20 @@
     // перекрашиваются на ходу), а фото переворачивается обратно. Плашки поверх фото Google
     // и так рисует темными — их тоже возвращаем в исходные цвета.
     const streetFlipped = new Map();   // элемент → его исходный inline-фон, если мы его меняли
+    // Кнопки карты на спутнике Google рисует черными с белыми значками — темная тема им не нужна, фильтр
+    // сделал бы их светлыми. Возвращаем исходные цвета, пока фон темный и включен спутник.
+    const satFlipped = new Set();
+    const satDark = cs => {
+      const c = cs.backgroundColor.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+      return !!c && +c[1] + +c[2] + +c[3] <= 150 && document.documentElement.classList.contains('gm-photo');
+    };
+    const unflipSat = () => {
+      for (const e of satFlipped) {
+        if (e.isConnected && satDark(getComputedStyle(e))) continue;
+        satFlipped.delete(e);
+        e.classList.remove('gm-unflip');
+      }
+    };
     const visit = (e, big) => {
       if (e.classList.contains('gm-chain') || e.classList.contains('gm-map')) return;   // вне фильтра страницы
       if (e.tagName === 'IFRAME') {
@@ -216,6 +230,15 @@
       }
       const cs = getComputedStyle(e);
       if (cs.position === 'fixed' && !e.classList.contains('gm-fixed')) lift(e);
+      if (!inStreet && !satFlipped.has(e) && satDark(cs) && e.closest('.gm-hollow') && !e.closest('.gm-unflip') &&
+          !e.querySelector('.gm-unflip')) {
+        const r = e.getBoundingClientRect();
+        if (r.width > 0 && r.width * r.height < big) {
+          e.classList.add('gm-unflip');
+          satFlipped.add(e);
+          return;
+        }
+      }
       const m = cs.backgroundColor.match(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/);
       // Полупрозрачный белый — это наша же перекраска темной подложки в стилях: тоже темная плашка.
       const repainted = m && m[1] === '255' && m[2] === '255' && m[3] === '255' && m[4] !== undefined && +m[4] >= 0.3;
@@ -333,7 +356,7 @@
       const c = [...document.querySelectorAll('canvas')]
         .find(c => c.clientWidth * c.clientHeight > innerWidth * innerHeight * 0.3);
       if (!c || window !== window.top) return;
-      document.querySelectorAll('.gm-chain, .gm-flt, .gm-wrap').forEach(e => e.classList.remove('gm-chain', 'gm-flt', 'gm-wrap'));
+      document.querySelectorAll('.gm-chain, .gm-flt, .gm-wrap').forEach(e => e.classList.remove('gm-chain', 'gm-flt', 'gm-wrap', 'gm-hollow'));
       mapCanvas?.classList.remove('gm-map');
       mapCanvas = c;
       c.classList.add('gm-map');
@@ -359,6 +382,20 @@
         /rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor) && cs.backgroundImage === 'none' &&
         cs.boxShadow === 'none' && cs.borderTopWidth === '0px' && cs.borderBottomWidth === '0px';
     };
+    // Слой кнопок карты (+, −, «Мое местоположение», Street View): рамка нулевой высоты, сами кнопки стоят
+    // в ней absolute. Фильтр на такой рамке WebKit временами не рисует (открыты «Слои» — кнопки белеют),
+    // поэтому ставим его на содержимое. Порядок слоев от этого не меняется: слой у рамки свой и без фильтра.
+    // Когда открыта лента фото, рамка получает высоту, а кнопки стоят над ней — фильтр на рамке их обрезал
+    // бы, поэтому слой, однажды признанный рамкой, ею и остается.
+    const hollow = e => {
+      if (!(e instanceof HTMLElement) || e.childElementCount === 0) return false;
+      if (e.offsetWidth * e.offsetHeight > 0 && !e.classList.contains('gm-hollow')) return false;
+      const cs = getComputedStyle(e);
+      return cs.display !== 'none' && cs.position === 'absolute' && (cs.zIndex !== 'auto' || cs.transform !== 'none') &&
+        /rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor) && cs.backgroundImage === 'none' &&
+        cs.boxShadow === 'none' && cs.borderTopWidth === '0px' && cs.borderBottomWidth === '0px' && !ownText(e);
+    };
+    const ownText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
     // Окна поверх страницы (position: fixed — «Поделиться», «Отправить на телефон» и т.п.) фильтр предка
     // ломает: элемент с фильтром становится для них рамкой вместо окна браузера, и диалог сжимается до
     // этой рамки (у обертки диалогов Google она нулевой высоты — окна не видно, клик «ничего не делает»).
@@ -380,7 +417,9 @@
     const target = e => {
       if (e.classList.contains('gm-chain') || e.classList.contains('gm-map') || e.classList.contains('gm-flt')) return;
       if (/^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE)$/.test(e.tagName)) return;
-      if (wrapper(e) || e.querySelector('.gm-fixed')) { e.classList.add('gm-wrap'); for (const c of e.children) target(c); }
+      const empty = hollow(e);
+      if (empty) e.classList.add('gm-hollow');
+      if (empty || wrapper(e) || e.querySelector('.gm-fixed')) { e.classList.add('gm-wrap'); for (const c of e.children) target(c); }
       else e.classList.add('gm-flt');
     };
     // Google перестраивает панели (выход из Street View и т.п.): обертка, которая была прозрачной, могла
@@ -391,13 +430,16 @@
       // («Слои» → «Еще»). Панель стоит absolute и отсчитывает место от ближайшего элемента с фильтром —
       // от обертки нулевой высоты, и уезжает за край окна. Такие обертки фильтруем по детям.
       for (const e of document.querySelectorAll('.gm-flt')) {
-        if (e.childElementCount === 0 || e.offsetWidth * e.offsetHeight > 0 || !(e instanceof HTMLElement) || !wrapper(e)) continue;
-        if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+        if (!(e instanceof HTMLElement) || e.childElementCount === 0 || e.offsetWidth * e.offsetHeight > 0) continue;
+        if (!hollow(e) && (!wrapper(e) || ownText(e))) continue;
         e.classList.remove('gm-flt');
         target(e);
       }
       for (const w of document.querySelectorAll('.gm-wrap')) {
-        if (wrapper(w) || w.querySelector('.gm-chain, .gm-fixed')) continue;
+        // слой кнопок бывает и скрыт (display: none) — тогда размера у него нет, метку не трогаем
+        if (wrapper(w) || hollow(w) || w.querySelector('.gm-chain, .gm-fixed')) continue;
+        if (w.classList.contains('gm-hollow') && !w.getClientRects().length) continue;
+        w.classList.remove('gm-hollow');
         w.querySelectorAll('.gm-flt, .gm-wrap').forEach(e => e.classList.remove('gm-flt', 'gm-wrap'));
         w.classList.replace('gm-wrap', 'gm-flt');
       }
@@ -437,6 +479,8 @@
           else if (prop === 'reflip') e.classList.remove('gm-reflip');
           else saved[prop] ? e.style.setProperty(prop, saved[prop]) : e.style.removeProperty(prop);
       patched.clear();
+      satFlipped.forEach(e => e.classList.remove('gm-unflip'));
+      satFlipped.clear();
     };
 
     // Спутник или Street View включились или выключились — карту, уже нарисованную в старом режиме
@@ -448,7 +492,7 @@
       if (wasPhoto !== null && now !== wasPhoto && dark) redraw();
       wasPhoto = now;
     };
-    setInterval(() => { watchPhoto(); scan(); markChain(); refilter(); }, 400);
+    setInterval(() => { watchPhoto(); scan(); markChain(); refilter(); unflipSat(); }, 400);
     setInterval(sweep, 1500);
     // Меню и карточки открываются по клику — проверяем сразу, чтобы светлое затемнение не мелькало.
     document.addEventListener('click', () => { setTimeout(sweep, 30); setTimeout(sweep, 250); }, true);
