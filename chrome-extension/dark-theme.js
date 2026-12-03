@@ -205,6 +205,26 @@
         e.classList.remove('gm-unflip');
       }
     };
+    // Плашка, темная на спутнике (строка копирайта), на схеме становится светлой с темным текстом — наш
+    // черный фон под ним делает ее нечитаемой. Смотрим, какой фон у плашки без нашей правки, и если она
+    // больше не темная (то есть не наша перекраска в белый), возвращаем ее под общий фильтр.
+    const unflipStale = () => {
+      if (inStreet) return;
+      for (const [e, bg] of streetFlipped) {
+        if (bg === null || !e.isConnected) continue;
+        const ours = e.style.getPropertyValue('background-color'), tr = e.style.getPropertyValue('transition');
+        e.style.setProperty('transition', 'none', 'important');
+        bg ? e.style.setProperty('background-color', bg) : e.style.removeProperty('background-color');
+        const c = getComputedStyle(e).backgroundColor.match(/^rgba\(255, 255, 255, ([\d.]+)\)$/);
+        if (c && +c[1] >= 0.3) e.style.setProperty('background-color', ours, 'important');
+        else {
+          streetFlipped.delete(e);
+          e.classList.remove('gm-unflip');
+        }
+        getComputedStyle(e).backgroundColor;   // применить до возврата transition, чтобы цвет не «переливался»
+        tr ? e.style.setProperty('transition', tr) : e.style.removeProperty('transition');
+      }
+    };
     const visit = (e, big) => {
       if (e.classList.contains('gm-chain') || e.classList.contains('gm-map')) return;   // вне фильтра страницы
       if (e.tagName === 'IFRAME') {
@@ -492,7 +512,7 @@
       if (wasPhoto !== null && now !== wasPhoto && dark) redraw();
       wasPhoto = now;
     };
-    setInterval(() => { watchPhoto(); scan(); markChain(); refilter(); unflipSat(); }, 400);
+    setInterval(() => { watchPhoto(); scan(); markChain(); refilter(); unflipSat(); unflipStale(); }, 400);
     setInterval(sweep, 1500);
     // Меню и карточки открываются по клику — проверяем сразу, чтобы светлое затемнение не мелькало.
     document.addEventListener('click', () => { setTimeout(sweep, 30); setTimeout(sweep, 250); }, true);
